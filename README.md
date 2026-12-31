@@ -1,7 +1,7 @@
 <a name="readme-top"></a>
 
 <div align="center">
-  <img src="images/logo.png" alt="PEARL logo" height="200">
+  <img src="images/pearl-logo.png" alt="PEARL logo" height="200">
 
   <h3 align="center">PearlLab</h3>
   <p align="center">
