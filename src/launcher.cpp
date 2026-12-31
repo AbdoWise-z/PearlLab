@@ -14,10 +14,12 @@
 #include "ui/utility/image_store.hpp"
 #include <filesystem>
 
+#include "ui/widgets/image_viewer.hpp"
+
 namespace fs = std::filesystem;
 static bool _run_application         = false;
 static bool _application_initialized = false;
-static std::string project_path             = "";
+static std::string project_path = "";
 
 bool OpenProject(const std::string& folderPath) {
     if (!fs::exists(folderPath)) {
@@ -75,6 +77,8 @@ void ShowLauncherUI() {
     centerX = (screenSize.x - 360) * 0.5f;
     centerY = screenSize.y * 0.1f;
     ImGui::SetCursorPos(ImVec2(centerX, centerY));
+    // static ImageViewer img(ImageStore::idOf("./assets/icons/pearl.png"), {360, 360});
+    // img.Render("##botato");
     ImGui::Image(ImageStore::idOf("./assets/icons/pearl.png"), {360, 360});
 
     // Display file dialog
@@ -108,6 +112,10 @@ int application_loop();
 int application_destroy();
 
 int main(int argc, char** argv) {
+
+    if (argc == 2) {
+        OpenProject(argv[1]);
+    }
     // Initialize GLFW
     if (!glfwInit()) return -1 ;
 
@@ -159,7 +167,6 @@ int main(int argc, char** argv) {
 
         ImGui::NewFrame();
 
-        // LabLayout::render(); // render the main app
         if (_run_application) {
             if (!_application_initialized) {
                 _application_initialized = true;

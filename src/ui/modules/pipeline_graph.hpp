@@ -14,13 +14,6 @@ namespace py = pybind11;
 namespace PipelineGraph
 {
 
-    union PrimitiveValue
-    {
-        std::string *str;
-        float *f;
-        int *i;
-    };
-
     enum PinDirection
     {
         INPUT,
@@ -34,6 +27,8 @@ namespace PipelineGraph
         std::string tooltip;
 
         PinDirection direction;
+
+        std::string type_name;
 
         py::object type = py::none(); // the output / input type of this node
         py::object value = py::none();
@@ -256,7 +251,7 @@ namespace PipelineGraph
         std::vector<Node *> plan;
         Nodes::AcceptorNode *acceptor;
         RecipeType type;
-        py::object create();
+        py::object create() const;
     };
 };
 

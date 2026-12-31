@@ -1,52 +1,54 @@
-import cv2
-import gymnasium as gym
 import torch
 import numpy as np
-
 import torch.nn as nn
 from tqdm import tqdm
+from pearl.lab.annotations import Param
+import torch.nn.functional as F
 
-from pearl.agents.TourchDQN import TorchDQN
+
+from pearl.provided.LunarLander import LunarLanderTabularMask
+from pearl.methods.TabularShapExplainability import TabularShapExplainability
+from pearl.methods.TabularLimeExplainability import TabularLimeExplainability
+from pearl.agents.TorchPolicy import TorchPolicyAgent
 from pearl.enviroments.GymRLEnv import GymRLEnv
 from pearl.enviroments.ObservationWrapper import ObservationWrapper
-from pearl.provided.AssaultEnv import AssaultEnvShapMask
-from pearl.methods.ShapExplainability import ShapExplainability
-from pearl.methods.LimeExplainability import LimeExplainability
-from visual import VisualizationMethod
-
+from pearl.agents.TorchDQN import TorchDQN
 
 class DQN(nn.Module):
-    def __init__(self, n_actions: int):
+    def __init__(self, n_observations, n_actions):
         super().__init__()
-        self.net = nn.Sequential(
-            nn.Conv2d(4, 32, kernel_size=8, stride=4), nn.ReLU(),
-            nn.Conv2d(32, 64, kernel_size=4, stride=2),      nn.ReLU(),
-            nn.Conv2d(64, 64, kernel_size=3, stride=1),      nn.ReLU(),
-            nn.Flatten(),
-            nn.Linear(7*7*64, 512),                          nn.ReLU(),
-            nn.Linear(512, n_actions)
-        )
+        self.layer1 = nn.Linear(n_observations, 128)
+        self.layer2 = nn.Linear(128, 128)
+        self.layer3 = nn.Linear(128, n_actions)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        # x: (N, H, W, C) -> (N, C, H, W)
-        # print(x.shape)
-        return self.net(x)
 
-def preprocess(obs):
-    gray = cv2.cvtColor(obs, cv2.COLOR_RGB2GRAY)
-    resized = cv2.resize(gray, (84, 84), interpolation=cv2.INTER_AREA)
-    return resized
+    def forward(self, x):
+        x = F.relu(self.layer1(x))
+        x = F.relu(self.layer2(x))
+        return self.layer3(x)
 
-class Wrapper(ObservationWrapper):
+# Correct network structure matching the trained REINFORCE model
+class REINFORCE_Net(nn.Module):
+    def __init__(self, input_dim: int, n_actions: int):
+        super().__init__()
+        self.fc1 = nn.Linear(input_dim, 256)
+        self.fc2 = nn.Linear(256, 256)
+        self.pi = nn.Linear(256, n_actions)
+
+    def forward(self, x):
+        x = torch.relu(self.fc1(x))
+        x = torch.relu(self.fc2(x))
+        return self.pi(x)  # Raw logits
+
+
+class LunarWrapper(ObservationWrapper):
     def __init__(self, env):
         super().__init__(env)
-        self.observation_space = gym.spaces.Box(low=0, high=255, shape=(84, 84, 1), dtype=np.uint8)
+        self.observation_space = env.observation_space
 
     def observation(self, obs):
-        state_t = np.expand_dims(obs, axis=0)
-        state_t = np.transpose(state_t, (0, 3, 1, 2))
-        state_t = state_t.astype(np.double) / 255.0
-        return state_t
+        # Convert to tensor for compatibility with the rest of the code
+        return np.array(obs, dtype=np.float32)
 
     def get_observations(self):
         return self.observation(self.env.get_observations())
@@ -56,73 +58,42 @@ class Wrapper(ObservationWrapper):
         return self.observation(obs), info
 
     def step(self, action):
-        obs, reward_dict, terminated, truncated, info = self.env.step(action)
-        return self.observation(obs), reward_dict, terminated, truncated, info
+        obs, reward, terminated, truncated, info = self.env.step(action)
+        obs = obs[:, 0]
+        return self.observation(obs), reward, terminated, truncated, info
 
 
 def cudaDevice():
     return torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
+
+import pearl.Pearl as Pearl
+
 if __name__ == "__main__":
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    mask = AssaultEnvShapMask()
-    explainer1 = ShapExplainability(device, mask)
-    explainer2 = ShapExplainability(device, mask)
-    explainer3 = LimeExplainability(device, mask)
-    explainer4 = LimeExplainability(device, mask)
-    env = Wrapper(GymRLEnv(
-        env_name='ALE/Assault-v5',
-        stack_size=4,
-        frame_skip=4,
-        render_mode='rgb_array',
-        observation_preprocessing=preprocess,
-    ))
+    device = cudaDevice()
 
-    n_actions = env.action_space.n
+    env_factory = lambda agent: LunarWrapper(GymRLEnv(env_name='LunarLander-v3', tabular=True, stack_size=1))
 
-    policy_net_good = DQN(n_actions)
-    agent_good = TorchDQN('models/models/dqn_assault_5m.pth', policy_net_good, device)
+    n_actions = 4
+    input_dim = 8
 
-    policy_net_bad = DQN(n_actions)
-    agent_bad = TorchDQN('models/models/dqn_assault_1k.pth', policy_net_bad, device)
+    policy_net_good = DQN(input_dim, n_actions)
+    agent_good = TorchPolicyAgent('experiments/lunar_lander/dqn_lunar_lander_agent48.pth', policy_net_good, device)
 
-    env.reset()
-    explainer1.set(env)
-    explainer1.prepare(agent_good)
+    policy_net_bad = REINFORCE_Net(input_dim, n_actions)
+    agent_bad = TorchPolicyAgent('experiments/lunar_lander/lunar_lander_reinforce_2000.pth', policy_net_bad, device)
 
-    explainer2.set(env)
-    explainer2.prepare(agent_bad)
-    
-    explainer3.set(env)
-    explainer3.prepare(agent_good)
-    explainer4.set(env)
-    explainer4.prepare(agent_bad)
-    
-    scores = [0, 0]
-    scores_lime = [0, 0]
     agents = [agent_good, agent_bad]
 
-    for i in tqdm(range(2000)):  # max 2000 steps for now
-        obs = env.get_observations()
+    mask = LunarLanderTabularMask()
+    feature_names = ["x_pos", "y_pos", "x_vel", "y_vel", "angle", "angular_vel", "leg1", "leg2"]
 
-        rgb_image = env.getVisualization(VisualizationMethod.RGB_ARRAY, None)
-        bgr_image = cv2.cvtColor(rgb_image, cv2.COLOR_RGB2BGR)
-        cv2.imshow("Observation", bgr_image)
-        cv2.waitKey(1)
+    method_1_factory = lambda agent: TabularLimeExplainability(device, mask, feature_names)
 
-        scores[0] += explainer1.value(obs)
-        scores[1] += explainer2.value(obs)
-        scores_lime[0] += explainer3.value(obs)
-        scores_lime[1] += explainer4.value(obs)
-
-        best_agent = np.argmax(scores)
-        agent = agents[best_agent]
-
-        action = agent.predict(obs)
-        state, reward_dict, terminated, truncated, info = env.step(np.argmax(action))
-        if terminated:
-            break
-
-    print(f"SHAP 5M Model: {float(scores[0])}     1K Model: {float(scores[1])}")
-    print(f"LIME 5M Model: {float(scores_lime[0])}     LIME 1K Model: {float(scores_lime[1])}")
-
+    print(Pearl.eval(
+        agents,
+        env_factory,
+        [method_1_factory],
+        [1],
+        max_steps_ep=150,
+    ))

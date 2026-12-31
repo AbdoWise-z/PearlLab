@@ -17,22 +17,6 @@
             "src": 6
         },
         {
-            "dst": 12,
-            "src": 2
-        },
-        {
-            "dst": 13,
-            "src": 4
-        },
-        {
-            "dst": 14,
-            "src": 20
-        },
-        {
-            "dst": 18,
-            "src": 11
-        },
-        {
             "dst": 33,
             "src": 30
         },
@@ -73,22 +57,6 @@
             "src": 68
         },
         {
-            "dst": 79,
-            "src": 74
-        },
-        {
-            "dst": 80,
-            "src": 70
-        },
-        {
-            "dst": 81,
-            "src": 2
-        },
-        {
-            "dst": 88,
-            "src": 78
-        },
-        {
             "dst": 84,
             "src": 76
         },
@@ -105,31 +73,47 @@
             "src": 83
         },
         {
-            "dst": 103,
+            "dst": 109,
+            "src": 66
+        },
+        {
+            "dst": 110,
+            "src": 68
+        },
+        {
+            "dst": 116,
+            "src": 108
+        },
+        {
+            "dst": 115,
+            "src": 106
+        },
+        {
+            "dst": 117,
             "src": 2
         },
         {
-            "dst": 104,
-            "src": 111
-        },
-        {
-            "dst": 105,
-            "src": 115
-        },
-        {
-            "dst": 106,
-            "src": 117
-        },
-        {
             "dst": 122,
-            "src": 102
+            "src": 114
         },
         {
-            "dst": 107,
+            "dst": 128,
+            "src": 20
+        },
+        {
+            "dst": 127,
+            "src": 4
+        },
+        {
+            "dst": 126,
+            "src": 2
+        },
+        {
+            "dst": 18,
             "src": 125
         }
     ],
-    "next_id": 127,
+    "next_id": 133,
     "nodes": [
         {
             "data": {
@@ -167,22 +151,6 @@
                 "module": "pearl.methods.TabularLimeExplainability.TabularLimeExplainability",
                 "outputs": [
                     6
-                ],
-                "tag": "<tag>"
-            },
-            "type": "PipelineGraph.Nodes.PythonModuleNode"
-        },
-        {
-            "data": {
-                "id": 10,
-                "inputs": [
-                    12,
-                    13,
-                    14
-                ],
-                "module": "pearl.methods.TabularShapExplainability.TabularShapExplainability",
-                "outputs": [
-                    11
                 ],
                 "tag": "<tag>"
             },
@@ -362,53 +330,13 @@
         {
             "data": {
                 "file": false,
-                "id": 73,
-                "inputs": [],
-                "outputs": [
-                    74
-                ],
-                "tag": "<tag>",
-                "value": "./py/models/lunar_lander_reinforce_2000.pth"
-            },
-            "type": "PipelineGraph.Nodes.PrimitiveStringNode"
-        },
-        {
-            "data": {
-                "id": 77,
-                "inputs": [
-                    79,
-                    80,
-                    81
-                ],
-                "module": "pearl.agents.TorchPolicy.TorchPolicyAgent",
-                "outputs": [
-                    78
-                ],
-                "tag": "<tag>"
-            },
-            "type": "PipelineGraph.Nodes.PythonModuleNode"
-        },
-        {
-            "data": {
-                "id": 87,
-                "inputs": [
-                    88
-                ],
-                "outputs": [],
-                "tag": "REINFORCE Agent (2000)"
-            },
-            "type": "PipelineGraph.Nodes.AgentAcceptorNode"
-        },
-        {
-            "data": {
-                "file": false,
                 "id": 75,
                 "inputs": [],
                 "outputs": [
                     76
                 ],
                 "tag": "<tag>",
-                "value": "./py/models/lunar_lander_reinforce_500.pth"
+                "value": "py/experiments/lunar_lander/lunar_lander_2000.pth"
             },
             "type": "PipelineGraph.Nodes.PrimitiveStringNode"
         },
@@ -435,25 +363,33 @@
                     90
                 ],
                 "outputs": [],
-                "tag": "REINFORCE Agent (500)"
+                "tag": "Agent (2000)"
             },
             "type": "PipelineGraph.Nodes.AgentAcceptorNode"
         },
         {
             "data": {
-                "id": 101,
-                "inputs": [
-                    103,
-                    104,
-                    105,
-                    106,
-                    107,
-                    108,
-                    64
-                ],
-                "module": "StabilityExplainability.StabilityExplainability",
+                "file": false,
+                "id": 105,
+                "inputs": [],
                 "outputs": [
-                    102
+                    106
+                ],
+                "tag": "<tag>",
+                "value": "py/experiments/lunar_lander/lunar_lander_pretrained_600.pth"
+            },
+            "type": "PipelineGraph.Nodes.PrimitiveStringNode"
+        },
+        {
+            "data": {
+                "id": 107,
+                "inputs": [
+                    109,
+                    110
+                ],
+                "module": "test_lunarlander.DQN",
+                "outputs": [
+                    108
                 ],
                 "tag": "<tag>"
             },
@@ -461,44 +397,19 @@
         },
         {
             "data": {
-                "file": false,
-                "id": 110,
-                "inputs": [],
-                "outputs": [
-                    111
-                ],
-                "tag": "<tag>",
-                "value": "gaussian"
-            },
-            "type": "PipelineGraph.Nodes.PrimitiveStringNode"
-        },
-        {
-            "data": {
-                "id": 114,
-                "inputs": [],
-                "outputs": [
-                    115
-                ],
-                "rangeEnd": -1.0,
-                "rangeStart": -1.0,
-                "tag": "<tag>",
-                "value": 0.0
-            },
-            "type": "PipelineGraph.Nodes.PrimitiveFloatNode"
-        },
-        {
-            "data": {
-                "id": 116,
-                "inputs": [],
-                "outputs": [
+                "id": 113,
+                "inputs": [
+                    115,
+                    116,
                     117
                 ],
-                "rangeEnd": -1,
-                "rangeStart": -1,
-                "tag": "<tag>",
-                "value": 20
+                "module": "pearl.agents.TorchDQN.TorchDQN",
+                "outputs": [
+                    114
+                ],
+                "tag": "<tag>"
             },
-            "type": "PipelineGraph.Nodes.PrimitiveIntNode"
+            "type": "PipelineGraph.Nodes.PythonModuleNode"
         },
         {
             "data": {
@@ -507,23 +418,25 @@
                     122
                 ],
                 "outputs": [],
-                "tag": "Stability Explainability"
+                "tag": "Pretrained Agent (600)"
             },
-            "type": "PipelineGraph.Nodes.MethodAcceptorNode"
+            "type": "PipelineGraph.Nodes.AgentAcceptorNode"
         },
         {
             "data": {
                 "id": 124,
-                "inputs": [],
+                "inputs": [
+                    126,
+                    127,
+                    128
+                ],
+                "module": "pearl.methods.TabularShapExplainability.TabularShapExplainability",
                 "outputs": [
                     125
                 ],
-                "rangeEnd": -1,
-                "rangeStart": -1,
-                "tag": "<tag>",
-                "value": 0
+                "tag": "<tag>"
             },
-            "type": "PipelineGraph.Nodes.PrimitiveIntNode"
+            "type": "PipelineGraph.Nodes.PythonModuleNode"
         }
     ]
 }

@@ -16,6 +16,32 @@
 
 #include "../utility/drawing.h"
 
+namespace ax::NodeEditor::Detail {
+    struct Config: ax::NodeEditor::Config
+    {
+        Config(const ax::NodeEditor::Config* config);
+
+        std::string Load();
+        std::string LoadNode(NodeId nodeId);
+
+        void BeginSave();
+        bool Save(const std::string& data, SaveReasonFlags flags);
+        bool SaveNode(NodeId nodeId, const std::string& data, SaveReasonFlags flags);
+        void EndSave();
+    };
+
+    struct EditorContext
+    {
+        EditorContext(const ax::NodeEditor::Config* config = nullptr);
+        ~EditorContext();
+
+        void LoadSettings();
+        void SaveSettings();
+
+        Config              m_Config;
+    };
+
+}
 namespace std
 {
     template <>
@@ -66,6 +92,7 @@ namespace PipelineGraph
     static std::vector<ed::NodeId> selectedNodeIds;
     static std::vector<ed::LinkId> selectedLinkIds;
     static std::vector<PipelineGraph::Node> clipboardNodes;
+    Pin *curr_focus_pin;
 
     void ShowIntegerInputDialog(bool *open, const char *popup_id, const std::function<void(int)> &on_confirm)
     {
@@ -214,51 +241,58 @@ namespace PipelineGraph
 
     ed::NodeId addNode(Node *n)
     {
+        py::gil_scoped_acquire acquire{};
+
         nodes.push_back(n);
         nodeLookup[n->id] = n;
 
-        for (auto &pin : n->inputs)
-        {
+        for (auto &pin : n->inputs) {
             pinNodeLookup[pin.id] = n;
             pinLookup[pin.id] = &pin;
         }
-        for (auto &pin : n->outputs)
-        {
+
+        for (auto &pin : n->outputs) {
             pinNodeLookup[pin.id] = n;
             pinLookup[pin.id] = &pin;
         }
+
         return n->id;
     }
 
     void removeNode(ed::NodeId id)
     {
+        py::gil_scoped_acquire acquire{};
+
         auto node = nodeLookup.find(id);
-        if (node == nodeLookup.end())
-        {
-            Logger::error("Tried to deleted a node that does not exist");
+
+        if (node == nodeLookup.end()) {
+            Logger::warning("Tried to deleted a node that does not exist");
             return;
         }
 
         clearNode(id);
 
         ed::DeleteNode(id);
+        nodeLookup.erase(id);
+
         nodes.erase(std::ranges::find(nodes, node->second));
+        curr_focus_pin = nullptr;
         delete node->second;
     }
 
     void clearNode(ed::NodeId id)
     {
+        py::gil_scoped_acquire acquire{};
+
         auto node = nodeLookup.find(id);
-        if (node == nodeLookup.end())
-        {
-            Logger::error("Tried to clear a node that does not exist");
+        if (node == nodeLookup.end()) {
+            // Logger::error("Tried to clear a node that does not exist");
             return;
         }
+
         auto node_ptr = node->second;
-        for (auto &in : node_ptr->inputs)
-        {
-            if (pinLinkLookup.find(in.id) != pinLinkLookup.end())
-            {
+        for (auto &in : node_ptr->inputs) {
+            if (pinLinkLookup.find(in.id) != pinLinkLookup.end()) {
                 auto &links = pinLinkLookup[in.id];
                 for (auto &link : links)
                 {
@@ -267,13 +301,10 @@ namespace PipelineGraph
             }
         }
 
-        for (auto &out : node_ptr->outputs)
-        {
-            if (pinLinkLookup.find(out.id) != pinLinkLookup.end())
-            {
+        for (auto &out : node_ptr->outputs) {
+            if (pinLinkLookup.find(out.id) != pinLinkLookup.end()) {
                 auto &links = pinLinkLookup[out.id];
-                for (auto &link : links)
-                {
+                for (auto &link : links) {
                     removeLink(link->id);
                 }
             }
@@ -300,18 +331,14 @@ namespace PipelineGraph
                 {
                     auto input_pin_link = pinLinkLookup.find(inputPinId);
                     auto output_pin_link = pinLinkLookup.find(outputPinId);
-                    if (input_pin_link != pinLinkLookup.end())
-                    {
-                    }
-                    else
-                    {
+                    if (input_pin_link != pinLinkLookup.end()) { }
+                    else {
                         auto link = new Link{ed::LinkId(GetNextId()), inputPinId, outputPinId};
                         links.push_back(link);
 
                         linkLookup[link->id] = link;
 
-                        if (output_pin_link == pinLinkLookup.end())
-                        {
+                        if (output_pin_link == pinLinkLookup.end()) {
                             pinLinkLookup[outputPinId] = {};
                         }
 
@@ -333,6 +360,8 @@ namespace PipelineGraph
     // same as AddLink, but this one is called from UI
     ed::LinkId _addLink(ed::PinId inputPinId, ed::PinId outputPinId)
     {
+        py::gil_scoped_acquire acquire{};
+
         if (inputPinId && outputPinId)
         { // ed::AcceptNewItem() return true when user release mouse button.
             auto src = pinLookup[outputPinId];
@@ -362,8 +391,7 @@ namespace PipelineGraph
 
                         linkLookup[link->id] = link;
 
-                        if (output_pin_link == pinLinkLookup.end())
-                        {
+                        if (output_pin_link == pinLinkLookup.end()) {
                             pinLinkLookup[outputPinId] = {};
                         }
 
@@ -410,10 +438,11 @@ namespace PipelineGraph
 
     void removeLink(ed::LinkId id)
     {
+        py::gil_scoped_acquire acquire{};
+
         auto link = linkLookup.find(id);
-        if (link == linkLookup.end())
-        {
-            Logger::error("Tried to remove a link that does not exist");
+        if (link == linkLookup.end()) {
+            Logger::warning("Tried to remove a link that does not exist");
             return;
         }
 
@@ -424,15 +453,13 @@ namespace PipelineGraph
 
         auto src = link_ptr->inputPinId;
         pinLinkLookup[src].erase(std::ranges::find(pinLinkLookup[src], link_ptr));
-        if (pinLinkLookup[src].empty())
-        {
+        if (pinLinkLookup[src].empty()) {
             pinLinkLookup.erase(src);
         }
 
         auto dst = link_ptr->outputPinId;
         pinLinkLookup[dst].erase(std::ranges::find(pinLinkLookup[dst], link_ptr));
-        if (pinLinkLookup[dst].empty())
-        {
+        if (pinLinkLookup[dst].empty()) {
             pinLinkLookup.erase(dst);
         }
 
@@ -549,6 +576,7 @@ namespace PipelineGraph
 
         result.acceptor = dynamic_cast<Nodes::AcceptorNode *>(start);
         result.type = Agent;
+
         if (dynamic_cast<Nodes::EnvAcceptorNode *>(result.acceptor))
             result.type = Environment;
         if (dynamic_cast<Nodes::MethodAcceptorNode *>(result.acceptor))
@@ -559,14 +587,15 @@ namespace PipelineGraph
 
     std::vector<ObjectRecipe> build()
     {
+        py::gil_scoped_acquire acquire{};
+
         std::vector<ObjectRecipe> result;
         for (const auto node : nodes)
         {
             if (dynamic_cast<Nodes::AcceptorNode *>(node))
             {
                 auto k = _buildFromSource(node);
-                if (k == std::nullopt)
-                {
+                if (k == std::nullopt) {
                     Logger::error("Failed to create build recipe from node: " + std::string(node->_tag));
                     continue;
                 }
@@ -579,6 +608,8 @@ namespace PipelineGraph
 
     void init(const std::string &graph_file)
     {
+        py::gil_scoped_acquire acquire{};
+
         ed::Config config;
         config.SettingsFile = graph_file.c_str();
         m_Context = ed::CreateEditor(&config);
@@ -586,10 +617,20 @@ namespace PipelineGraph
 
     void saveSettings(const std::string &graph_file)
     {
-        // TODO
+        const auto editor = reinterpret_cast<ax::NodeEditor::Detail::EditorContext*>(m_Context);
+        ax::NodeEditor::Detail::Config old_cfg = editor->m_Config;
+
+        ed::Config internal;
+        internal.SettingsFile = graph_file.c_str();
+
+        ax::NodeEditor::Detail::Config tmp(&internal);
+        // Swap config, save, then rollback
+        editor->m_Config = tmp;
+        editor->SaveSettings();
+        editor->m_Config = old_cfg;
     }
 
-    Pin *curr_focus_pin;
+
     static void switchFocus(Pin *p)
     {
         if (ImGui::IsItemHovered())
@@ -600,8 +641,7 @@ namespace PipelineGraph
 
     static void renderPinTooltip()
     {
-        if (!curr_focus_pin)
-        {
+        if (!curr_focus_pin){
             return;
         }
 
@@ -610,11 +650,10 @@ namespace PipelineGraph
         ImGui::Dummy({0, 0}); // I swear I have no idea how that works ..
 
         ImGui::BeginTooltip();
-        ImGui::Text("%s (%ul)", p->name.c_str(), p->id.Get());
+        ImGui::Text("%s (%lu)", p->name.c_str(), p->id.Get());
         ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(150, 150, 150, 255));
         FontManager::pushFont("Light");
-        std::string py_type_name = py::str(p->type);
-        ImGui::Text(py_type_name.c_str());
+        ImGui::Text("%s",p->type_name.c_str());
         FontManager::popFont();
         ImGui::PopStyleColor();
 
@@ -709,18 +748,12 @@ namespace PipelineGraph
 
             ImGui::Separator();
 
-            if (ImGui::BeginMenu("Objects"))
-            {
-                for (auto &module : SharedUi::loadedModules)
-                {
-                    if (ImGui::MenuItem(module.moduleName.c_str()))
-                    {
-                        if (module.type == PyScope::Function)
-                        {
+            if (ImGui::BeginMenu("Objects")) {
+                for (auto &module : SharedUi::loadedModules) {
+                    if (ImGui::MenuItem(module.moduleName.c_str())) {
+                        if (module.type == PyScope::Function) {
                             _addNode(new Nodes::PythonFunctionNode(&module));
-                        }
-                        else
-                        {
+                        } else {
                             _addNode(new Nodes::PythonModuleNode(&module));
                         }
                     }
@@ -736,6 +769,9 @@ namespace PipelineGraph
         curr_focus_pin = nullptr;
         static bool first_frame = true;
         ImGui::Begin("Pipeline Graph");
+        if (Pipeline::PipelineState::experimentState != Pipeline::STOPPED) {
+            ImGui::BeginDisabled();
+        }
 
         // dialogs control
         static bool open_demux_popup = false;
@@ -753,9 +789,7 @@ namespace PipelineGraph
             ImGui::EndPopup();
         }
 
-        auto &io = ImGui::GetIO();
-
-        ImGui::Text("FPS: %.2f (%.2gms) \t\t %ld node(s)", io.Framerate, io.Framerate ? 1000.0f / io.Framerate : 0.0f, nodes.size());
+        ImGui::Text(" %ld node(s)", nodes.size());
         ImGui::SameLine();
         ImGui::Dummy({50, 0});
         ImGui::SameLine();
@@ -866,60 +900,51 @@ namespace PipelineGraph
 
         renderPinTooltip();
 
+        if (Pipeline::PipelineState::experimentState != Pipeline::STOPPED) {
+            ImGui::EndDisabled();
+        }
         ImGui::End();
     }
 
     void destroy()
     {
+        py::gil_scoped_acquire acquire{};
+
+
         ed::DestroyEditor(m_Context);
 
-        for (auto node : nodes)
-        {
+        for (auto node : nodes) {
             delete node;
         }
         nodes.clear();
 
-        for (auto link : links)
-        {
+        for (auto link : links) {
             delete link;
         }
         links.clear();
     }
 
-    py::object ObjectRecipe::create()
-    {
-        for (auto node : plan)
-        {
+    py::object ObjectRecipe::create() const {
+        for (auto node : plan) {
             node->init();
         }
 
-        try
-        {
-            for (auto node : plan)
-            {
-                if (node->canExecute())
-                {
+        try {
+            for (auto node : plan) {
+                if (node->canExecute()) {
                     node->exec();
-                }
-                else
-                {
+                } else {
                     Logger::error("Node " + std::string(node->_tag) + " cannot be executed, missing inputs or dependencies.");
                     return py::none();
                 }
             }
-        }
-        catch (const std::exception &e)
-        {
-            Logger::error("Exception while creating recipe: " + std::string(e.what()));
-            return py::none();
-        }
-        catch (py::error_already_set &e)
-        {
+        } catch (py::error_already_set &e) {
             Logger::error("Python error while creating recipe: " + std::string(e.what()));
             return py::none();
-        }
-        catch (...)
-        {
+        } catch (const std::exception &e) {
+            Logger::error("Exception while creating recipe: " + std::string(e.what()));
+            return py::none();
+        } catch (...) {
             Logger::error("Unknown error while creating recipe");
             return py::none();
         }
@@ -1012,7 +1037,7 @@ namespace PipelineGraph
 
                 ImGui::SetCursorPosX(ImGui::GetCursorPosX() + availWidth - totalWidth);
 
-                ImGui::Text(output.name.c_str());
+                ImGui::Text("%s",output.name.c_str());
                 ImGui::SameLine();
                 ed::BeginPin(output.id, ed::PinKind::Output);
                 ax::Drawing::DrawIcon(ImVec2(20, 20), ax::Drawing::IconType::Circle, pinLinkLookup.contains(output.id));
@@ -1028,6 +1053,8 @@ namespace PipelineGraph
 
     Nodes::PrimitiveIntNode::PrimitiveIntNode()
     {
+        py::gil_scoped_acquire acquire{};
+
         id = GetNextId();
         this->name = "Primitive Int";
 
@@ -1038,6 +1065,7 @@ namespace PipelineGraph
         output.tooltip = "Integer value";
         output.direction = OUTPUT;
         output.type = PyScope::getInstance().int_type;
+        output.type_name = py::str(output.type);
         value = 0;
         rangeEnd = -1;
         rangeStart = -1;
@@ -1047,6 +1075,8 @@ namespace PipelineGraph
 
     Nodes::PrimitiveIntNode::PrimitiveIntNode(int val)
     {
+        py::gil_scoped_acquire acquire{};
+
         id = GetNextId();
         this->name = "Primitive Int";
 
@@ -1057,6 +1087,7 @@ namespace PipelineGraph
         output.tooltip = "Integer value";
         output.direction = OUTPUT;
         output.type = PyScope::getInstance().int_type;
+        output.type_name = py::str(output.type);
         value = val;
         rangeEnd = -1;
         rangeStart = -1;
@@ -1066,6 +1097,8 @@ namespace PipelineGraph
 
     Nodes::PrimitiveIntNode::PrimitiveIntNode(int val, int v_rangeStart, int v_rangeEnd)
     {
+        py::gil_scoped_acquire acquire{};
+
         id = GetNextId();
         this->name = "Primitive Int";
 
@@ -1077,6 +1110,7 @@ namespace PipelineGraph
         output.tooltip = "Integer value";
         output.direction = OUTPUT;
         output.type = PyScope::getInstance().int_type;
+        output.type_name = py::str(output.type);
 
         value = val;
         rangeStart = v_rangeStart;
@@ -1093,7 +1127,7 @@ namespace PipelineGraph
 
     void Nodes::PrimitiveIntNode::render()
     {
-        ImGui::Text(this->name.c_str());
+        ImGui::Text("%s",this->name.c_str());
         auto &elem = outputs[0];
 
         renderNodeTag(this);
@@ -1146,6 +1180,8 @@ namespace PipelineGraph
 
     Nodes::PrimitiveFloatNode::PrimitiveFloatNode()
     {
+        py::gil_scoped_acquire acquire{};
+
         id = GetNextId();
         this->name = "Primitive Float";
 
@@ -1156,6 +1192,7 @@ namespace PipelineGraph
         output.tooltip = "Float value";
         output.direction = OUTPUT;
         output.type = PyScope::getInstance().float_type;
+        output.type_name = py::str(output.type);
         value = 0;
         rangeEnd = -1;
         rangeStart = -1;
@@ -1165,6 +1202,8 @@ namespace PipelineGraph
 
     Nodes::PrimitiveFloatNode::PrimitiveFloatNode(float val)
     {
+        py::gil_scoped_acquire acquire{};
+
         id = GetNextId();
         this->name = "Primitive Float";
 
@@ -1175,6 +1214,7 @@ namespace PipelineGraph
         output.tooltip = "Float value";
         output.direction = OUTPUT;
         output.type = PyScope::getInstance().float_type;
+        output.type_name = py::str(output.type);
         value = val;
         rangeEnd = -1;
         rangeStart = -1;
@@ -1184,6 +1224,8 @@ namespace PipelineGraph
 
     Nodes::PrimitiveFloatNode::PrimitiveFloatNode(float val, float v_rangeStart, float v_rangeEnd)
     {
+        py::gil_scoped_acquire acquire{};
+
         id = GetNextId();
         this->name = "Primitive Float";
 
@@ -1195,6 +1237,7 @@ namespace PipelineGraph
         output.tooltip = "Float value";
         output.direction = OUTPUT;
         output.type = PyScope::getInstance().float_type;
+        output.type_name = py::str(output.type);
 
         value = val;
         rangeStart = v_rangeStart;
@@ -1211,7 +1254,7 @@ namespace PipelineGraph
 
     void Nodes::PrimitiveFloatNode::render()
     {
-        ImGui::Text(this->name.c_str());
+        ImGui::Text("%s",this->name.c_str());
         auto &elem = outputs[0];
 
         renderNodeTag(this);
@@ -1264,6 +1307,8 @@ namespace PipelineGraph
 
     Nodes::PrimitiveStringNode::PrimitiveStringNode()
     {
+        py::gil_scoped_acquire acquire{};
+
         _file = false;
 
         id = GetNextId();
@@ -1277,12 +1322,15 @@ namespace PipelineGraph
         output.tooltip = "String value";
         output.direction = OUTPUT;
         output.type = PyScope::getInstance().str_type;
+        output.type_name = py::str(output.type);
 
         outputs.push_back(output);
     }
 
     Nodes::PrimitiveStringNode::PrimitiveStringNode(bool file)
     {
+        py::gil_scoped_acquire acquire{};
+
         _file = file;
 
         id = GetNextId();
@@ -1296,12 +1344,15 @@ namespace PipelineGraph
         output.tooltip = "String value";
         output.direction = OUTPUT;
         output.type = PyScope::getInstance().str_type;
+        output.type_name = py::str(output.type);
 
         outputs.push_back(output);
     }
 
     Nodes::PrimitiveStringNode::PrimitiveStringNode(const std::string &val)
     {
+        py::gil_scoped_acquire acquire{};
+
         _file = false;
 
         id = GetNextId();
@@ -1318,6 +1369,7 @@ namespace PipelineGraph
         output.tooltip = "String value";
         output.direction = OUTPUT;
         output.type = PyScope::getInstance().str_type;
+        output.type_name = py::str(output.type);
 
         outputs.push_back(output);
     }
@@ -1330,7 +1382,7 @@ namespace PipelineGraph
 
     void Nodes::PrimitiveStringNode::render()
     {
-        ImGui::Text(this->name.c_str());
+        ImGui::Text("%s",this->name.c_str());
         auto &elem = outputs[0];
 
         renderNodeTag(this);
@@ -1393,6 +1445,8 @@ namespace PipelineGraph
 
     Nodes::AdderNode::AdderNode()
     {
+        py::gil_scoped_acquire acquire{};
+
         id = GetNextId();
         this->name = "Adder";
 
@@ -1423,6 +1477,14 @@ namespace PipelineGraph
         inputs.push_back(input1);
         inputs.push_back(input2);
         outputs.push_back(output);
+
+        for (auto& in: inputs) {
+            in.type_name = py::str(in.type);
+        }
+
+        for (auto& out: outputs) {
+            out.type_name = py::str(out.type);
+        }
     }
 
     void Nodes::AdderNode::exec()
@@ -1447,7 +1509,7 @@ namespace PipelineGraph
 
     void Nodes::AdderNode::render()
     {
-        ImGui::Text(this->name.c_str());
+        ImGui::Text("%s",this->name.c_str());
         renderNodeTag(this);
 
         ImVec2 tableSize(150, 0);
@@ -1493,6 +1555,8 @@ namespace PipelineGraph
 
     Nodes::PythonModuleNode::PythonModuleNode() : _type(nullptr)
     {
+        py::gil_scoped_acquire acquire{};
+
         id = GetNextId();
         this->name = "Python Module";
 
@@ -1508,6 +1572,7 @@ namespace PipelineGraph
         output.direction = OUTPUT;
         output.tooltip = "The Object";
         output.type = _type->module;
+        output.type_name = py::str(_type->module);
         outputs.push_back(output);
 
         for (auto &param : _type->constructor)
@@ -1520,10 +1585,20 @@ namespace PipelineGraph
             input.type = param.type;
             inputs.push_back(input);
         }
+
+        for (auto& in: inputs) {
+            in.type_name = py::str(in.type);
+        }
+
+        for (auto& out: outputs) {
+            out.type_name = py::str(out.type);
+        }
     }
 
     Nodes::PythonModuleNode::PythonModuleNode(PyScope::LoadedModule *type)
     {
+        py::gil_scoped_acquire acquire{};
+
         _type = type;
 
         id = GetNextId();
@@ -1568,14 +1643,14 @@ namespace PipelineGraph
         int max_node_header_size = 0;
 
         max_node_header_size = std::max(max_node_header_size, static_cast<int>(ImGui::CalcTextSize(this->name.c_str()).x));
-        ImGui::Text(this->name.c_str());
+        ImGui::Text("%s",this->name.c_str());
 
         ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(150, 150, 150, 255));
         FontManager::pushFont("Light");
 
         std::string name = "<" + _type->moduleName + ">";
         max_node_header_size = std::max(max_node_header_size, static_cast<int>(ImGui::CalcTextSize(name.c_str()).x));
-        ImGui::Text(name.c_str());
+        ImGui::Text("%s",name.c_str());
         FontManager::popFont();
         ImGui::PopStyleColor();
 
@@ -1624,6 +1699,8 @@ namespace PipelineGraph
 
     Nodes::PythonFunctionNode::PythonFunctionNode()
     {
+        py::gil_scoped_acquire acquire{};
+
         _type = nullptr;
         _pointer = false;
 
@@ -1636,6 +1713,8 @@ namespace PipelineGraph
 
     Nodes::PythonFunctionNode::PythonFunctionNode(PyScope::LoadedModule *type)
     {
+        py::gil_scoped_acquire acquire{};
+
         _type = type;
         _pointer = false;
 
@@ -1650,7 +1729,9 @@ namespace PipelineGraph
 
     Nodes::PythonFunctionNode::PythonFunctionNode(PyScope::LoadedModule *type, bool pointer)
     {
-        _type = type;
+        py::gil_scoped_acquire acquire{};
+
+        _type    = type;
         _pointer = pointer;
 
         id = GetNextId();
@@ -1702,14 +1783,14 @@ namespace PipelineGraph
         int max_node_header_size = 0;
 
         max_node_header_size = std::max(max_node_header_size, static_cast<int>(ImGui::CalcTextSize(this->name.c_str()).x));
-        ImGui::Text(this->name.c_str());
+        ImGui::Text("%s",this->name.c_str());
 
         ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(150, 150, 150, 255));
         FontManager::pushFont("Light");
 
         std::string name = "<" + _type->moduleName + ">";
         max_node_header_size = std::max(max_node_header_size, static_cast<int>(ImGui::CalcTextSize(name.c_str()).x));
-        ImGui::Text(name.c_str());
+        ImGui::Text("%s",name.c_str());
         FontManager::popFont();
         ImGui::PopStyleColor();
 
@@ -1717,29 +1798,24 @@ namespace PipelineGraph
 
         bool _p = _pointer;
         ImGui::Checkbox("Pointer", &_pointer);
-        if (_p != _pointer)
-        {
+
+        if (_p != _pointer) {
             // changed, so we should clear all links
             clearNode(this->id);
+
+            py::gil_scoped_acquire acquire{};
+            if (_pointer){
+                outputs[0].type = _type->module;
+                inputs = {};
+            } else {
+                outputs[0].type = _type->returnType;
+                inputs = _inputs;
+            }
         }
 
-        if (_pointer)
-        {
-            outputs[0].type = _type->module;
-            inputs = {};
-        }
-        else
-        {
-            outputs[0].type = _type->returnType;
-            inputs = _inputs;
-        }
-
-        if (!_pointer)
-        {
+        if (!_pointer) {
             renderNodeAsTable(this, max_node_header_size);
-        }
-        else
-        {
+        } else {
             float textWidth = ImGui::CalcTextSize("func").x;
             int avail_width = std::max(max_node_header_size, (int)textWidth + 20 + 4);
             float iconSize = 20.0f;
@@ -1761,43 +1837,51 @@ namespace PipelineGraph
 
     void Nodes::PythonFunctionNode::save(nlohmann::json &custom_data)
     {
+        py::gil_scoped_acquire acquire{};
+
         inputs = _inputs;
         SingleOutputNode::save(custom_data);
 
-        custom_data["module"] = _type->moduleName;
+        custom_data["module"]  =  _type->moduleName;
         custom_data["pointer"] = _pointer;
     }
 
     void Nodes::PythonFunctionNode::load(nlohmann::json &custom_data)
     {
         std::string moduleName = custom_data.value("module", "");
-        if (moduleName == "")
-        {
+        if (moduleName == "") {
             throw std::runtime_error("No module name specified");
         }
 
         bool found = false;
-        for (auto &mod : SharedUi::loadedModules)
-        {
-            if (mod.moduleName == moduleName)
-            {
+        for (auto &mod : SharedUi::loadedModules) {
+            if (mod.moduleName == moduleName) {
                 _type = &mod;
                 found = true;
                 break;
             }
         }
 
-        if (!found)
-        {
+        if (!found) {
             throw std::runtime_error("Module: " + moduleName + ", was not loaded.");
         }
 
+        this->_pointer = custom_data["pointer"];
+
         _preparePins();
         SingleOutputNode::load(custom_data);
+
+        py::gil_scoped_acquire acquire{};
+        if (_pointer){
+            outputs[0].type = _type->module;
+            inputs = {};
+        } else {
+            outputs[0].type = _type->returnType;
+            inputs = _inputs;
+        }
     }
 
-    void Nodes::PythonFunctionNode::_preparePins()
-    {
+    void Nodes::PythonFunctionNode::_preparePins() {
         Pin output;
         output.id = GetNextId();
         output.name = "ret";
@@ -1818,6 +1902,14 @@ namespace PipelineGraph
         }
 
         inputs = _inputs;
+
+        for (auto& in: inputs) {
+            in.type_name = py::str(in.type);
+        }
+
+        for (auto& out: outputs) {
+            out.type_name = py::str(out.type);
+        }
     }
 
     Nodes::AcceptorNode::AcceptorNode() = default;
@@ -1829,7 +1921,7 @@ namespace PipelineGraph
 
     void Nodes::AcceptorNode::render()
     {
-        ImGui::Text(this->name.c_str());
+        ImGui::Text("%s",this->name.c_str());
         renderNodeTag(this);
         ed::BeginPin(inputs[0].id, ed::PinKind::Input);
         ax::Drawing::DrawIcon(ImVec2(20, 20), ax::Drawing::IconType::Circle, pinLinkLookup.contains(inputs[0].id));
@@ -1881,7 +1973,7 @@ namespace PipelineGraph
     {
         int max_node_header_size = 0;
         max_node_header_size = std::max(max_node_header_size, static_cast<int>(ImGui::CalcTextSize(this->name.c_str()).x));
-        ImGui::Text(this->name.c_str());
+        ImGui::Text("%s",this->name.c_str());
         max_node_header_size = std::max(max_node_header_size, renderNodeTag(this));
         renderNodeAsTable(this, max_node_header_size);
     }
@@ -1904,6 +1996,8 @@ namespace PipelineGraph
 
     void Nodes::DeMuxNode::_preparePins(int numOutputs)
     {
+        py::gil_scoped_acquire acquire{};
+
         Pin input;
         input.id = GetNextId();
         input.name = "obj";
@@ -1912,8 +2006,7 @@ namespace PipelineGraph
         input.type = PyScope::getInstance().object_type;
         inputs.push_back(input);
 
-        for (int i = 0; i < numOutputs; ++i)
-        {
+        for (int i = 0; i < numOutputs; ++i) {
             Pin output;
             output.id = GetNextId();
             // output.name = std::format("obj[{}]", i + 1);
@@ -1924,10 +2017,19 @@ namespace PipelineGraph
             output.type = PyScope::getInstance().object_type;
             outputs.push_back(output);
         }
+
+        for (auto& in: inputs) {
+            in.type_name = py::str(in.type);
+        }
+
+        for (auto& out: outputs) {
+            out.type_name = py::str(out.type);
+        }
     }
 
     Nodes::AgentAcceptorNode::AgentAcceptorNode()
     {
+        py::gil_scoped_acquire acquire{};
 
         id = GetNextId();
         this->name = "Agent Acceptor";
@@ -1939,10 +2041,20 @@ namespace PipelineGraph
         input.tooltip = "The Agent to add to pipeline";
         input.type = PyScope::getInstance().pearl_agent_type;
         inputs.push_back(input);
+
+
+        for (auto& in: inputs) {
+            in.type_name = py::str(in.type);
+        }
+
+        for (auto& out: outputs) {
+            out.type_name = py::str(out.type);
+        }
     }
 
     Nodes::EnvAcceptorNode::EnvAcceptorNode()
     {
+        py::gil_scoped_acquire acquire{};
 
         id = GetNextId();
         this->name = "Env Acceptor";
@@ -1954,10 +2066,21 @@ namespace PipelineGraph
         input.tooltip = "The environment to add to pipeline";
         input.type = PyScope::getInstance().pearl_env_type;
         inputs.push_back(input);
+
+
+        for (auto& in: inputs) {
+            in.type_name = py::str(in.type);
+        }
+
+        for (auto& out: outputs) {
+            out.type_name = py::str(out.type);
+        }
     }
 
     Nodes::MaskAcceptorNode::MaskAcceptorNode()
     {
+        py::gil_scoped_acquire acquire{};
+
         id = GetNextId();
         this->name = "Mask Acceptor";
 
@@ -1968,10 +2091,21 @@ namespace PipelineGraph
         input.tooltip = "The mask to add to pipeline";
         input.type = PyScope::getInstance().pearl_mask_type;
         inputs.push_back(input);
+
+
+        for (auto& in: inputs) {
+            in.type_name = py::str(in.type);
+        }
+
+        for (auto& out: outputs) {
+            out.type_name = py::str(out.type);
+        }
     }
 
     Nodes::MethodAcceptorNode::MethodAcceptorNode()
     {
+        py::gil_scoped_acquire acquire{};
+
         id = GetNextId();
         this->name = "Method Acceptor";
 
@@ -1982,5 +2116,14 @@ namespace PipelineGraph
         input.tooltip = "The method to add to pipeline";
         input.type = PyScope::getInstance().pearl_method_type;
         inputs.push_back(input);
+
+
+        for (auto& in: inputs) {
+            in.type_name = py::str(in.type);
+        }
+
+        for (auto& out: outputs) {
+            out.type_name = py::str(out.type);
+        }
     }
 }

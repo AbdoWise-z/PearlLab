@@ -1,7 +1,3 @@
 [
-    "./py/test_lunarlander.py",
-    "/home/sobhy/PearlLab/py/pearl/methods/StabilityExplainability.py",
-    "/home/sobhy/PearlLab/py/pearl/methods/StabilityExplainability.py",
-    "/home/sobhy/PearlLab/py/pearl/methods/StabilityExplainability.py",
-    "/home/sobhy/PearlLab/py/pearl/methods/StabilityExplainability.py"
+    "./py/test_lunarlander.py"
 ]

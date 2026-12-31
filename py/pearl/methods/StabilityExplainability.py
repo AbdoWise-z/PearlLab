@@ -8,8 +8,9 @@ import matplotlib.pyplot as plt
 from pearl.agent import RLAgent
 from pearl.env import RLEnvironment
 from pearl.method import ExplainabilityMethod
-from visual import VisualizationMethod
-from annotations import Param
+
+from pearl.lab.visual import VisualizationMethod
+from pearl.lab.annotations import Param
 
 class StabilityVisualizationParams:
     action: Param(int) = 0
@@ -169,7 +170,6 @@ class StabilityExplainability(ExplainabilityMethod):
     def onStepAfter(self, action: Any, reward: Dict[str, np.ndarray], done: bool, info: dict):
         # nothing for shap
         self.last_reward = reward
-        print(f"StabilityExplainability: onStepAfter called with action={action}, reward={reward}, done={done}, info={info}")
 
     def _apply_noise(self, tensor: torch.Tensor) -> torch.Tensor:
         """Apply the specified type of noise to the tensor."""

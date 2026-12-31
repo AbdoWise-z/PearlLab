@@ -66,8 +66,7 @@ static PyScope *instance = nullptr;
 
 PyScope &PyScope::getInstance()
 {
-    if (instance == nullptr)
-    {
+    if (instance == nullptr) {
         instance = new PyScope();
     }
     return *instance;
@@ -81,6 +80,8 @@ void PyScope::clearInstance()
 
 py::module *PyScope::LoadModule(const std::string &module_path)
 {
+    py::gil_scoped_acquire acquire{};
+
     fs::path path(module_path);
     Logger::info("Attempting to load module: " + module_path);
     if (!fs::exists(path) || fs::is_directory(path))
@@ -140,6 +141,8 @@ py::module *PyScope::LoadModule(const std::string &module_path)
 
 std::vector<py::object> PyScope::LoadModuleForClasses(const std::string &path)
 {
+    py::gil_scoped_acquire acquire{};
+
     auto module = LoadModule(path);
     if (!module)
     {
@@ -186,12 +189,25 @@ std::vector<py::object> PyScope::LoadModuleForClasses(const std::string &path)
     return result;
 }
 
+PyScope::LoadedModule::LoadedModule() {
+    module     = py::none();
+    returnType = py::none();
+    moduleName = "";
+    annotations = {};
+    constructor = {};
+    type = PyScope::Other;
+}
+
 bool PyScope::parseLoadedModule(py::object module, PyScope::LoadedModule &l)
 {
+    auto &python = PyScope::getInstance();
+
+    py::gil_scoped_acquire acquire{};
+
     l.module = module;
     l.moduleName = std::string(py::str(module.attr("__module__"))) + std::string(".") + std::string(py::str(module.attr("__qualname__")));
 
-    auto &python = PyScope::getInstance();
+
     bool isClass = py::hasattr(module, "__bases__");
 
     if (isClass)
@@ -256,11 +272,9 @@ bool PyScope::parseLoadedModule(py::object module, PyScope::LoadedModule &l)
         {
             py::object init = module.attr("__init__");
             std::unordered_map<std::string, Param> annotations;
-            if (hasattr(init, "__annotations__"))
-            {
+            if (hasattr(init, "__annotations__")) {
                 py::dict init_annotations = init.attr("__annotations__");
-                for (auto &[key, value] : init_annotations)
-                {
+                for (auto &[key, value] : init_annotations) {
                     std::string attrName = py::str(key);
                     if (py::isinstance(value, python.param_type))
                     {
@@ -298,9 +312,10 @@ bool PyScope::parseLoadedModule(py::object module, PyScope::LoadedModule &l)
             // now load all parameters if we can
             if (hasattr(init, "__code__"))
             {
-                for (const auto &name : init.attr("__code__").attr("co_varnames"))
-                {
-                    std::string attrName = py::str(name);
+                py::object sig = python.inspect_signature(init);
+                py::dict params = sig.attr("parameters");
+                for (auto item : params) {
+                    std::string attrName = py::str(item.first);
                     if (attrName == "self")
                         continue; // skip self
                     if (annotations.find(attrName) != annotations.end())
@@ -379,9 +394,10 @@ bool PyScope::parseLoadedModule(py::object module, PyScope::LoadedModule &l)
         // now load all parameters if we can
         if (hasattr(module, "__code__"))
         {
-            for (const auto &name : module.attr("__code__").attr("co_varnames"))
-            {
-                std::string attrName = py::str(name);
+            py::object sig = python.inspect_signature(module);
+            py::dict params = sig.attr("parameters");
+            for (auto item : params) {
+                std::string attrName = py::str(item.first);
                 if (attrName == "self")
                     continue; // skip self
                 if (annotations.find(attrName) != annotations.end())
@@ -428,6 +444,8 @@ bool PyScope::parseLoadedModule(py::object module, PyScope::LoadedModule &l)
 
 ssize_t PyScope::argmax(const py::array &array)
 {
+    py::gil_scoped_acquire acquire{};
+
     auto dtype = array.dtype();
 
     if (py::isinstance<py::array_t<float>>(array))
@@ -442,14 +460,40 @@ ssize_t PyScope::argmax(const py::array &array)
         throw std::runtime_error("Unsupported data type");
 }
 
+std::vector<float> PyScope::asFloatArray(const py::array &array) {
+    auto dtype = array.dtype();
+
+    if (py::isinstance<py::array_t<float>>(array))
+        return float_array_impl<float>(array.cast<py::array_t<float>>());
+    else if (py::isinstance<py::array_t<double>>(array))
+        return float_array_impl<double>(array.cast<py::array_t<double>>());
+    else if (py::isinstance<py::array_t<int>>(array))
+        return float_array_impl<int>(array.cast<py::array_t<int>>());
+    else if (py::isinstance<py::array_t<long>>(array))
+        return float_array_impl<long>(array.cast<py::array_t<long>>());
+    else
+        throw std::runtime_error("Unsupported data type");
+}
+
+
+
+// void PyScope::gil(const std::function<void()>& f) {
+//     std::lock_guard guard(getInstance().gil_lock);
+//     py::gil_scoped_acquire acquire{};
+//     f();
+// }
+
 PyScope::PyScope() {}
 
 void PyScope::init()
 {
+
     if (instance == nullptr)
     {
         instance = new PyScope();
     }
+
+    py::gil_scoped_acquire acquire{};
 
     Logger::info("Initializing Python ...");
     instance->sys = py::module_::import("sys");
@@ -469,13 +513,14 @@ void PyScope::init()
     instance->number_type = instance->numbers.attr("Number");
 
     instance->inspect_isabstrct = instance->inspect.attr("isabstract");
+    instance->inspect_signature = instance->inspect.attr("signature");
     instance->issubclass = instance->builtins.attr("issubclass");
 
     auto dummy = instance->sys.attr("path").attr("append")("./py");
 
     try
     {
-        instance->annotations = py::module_::import("annotations");
+        instance->annotations = py::module_::import("pearl.lab.annotations");
         instance->param_type = instance->annotations.attr("Param");
 
         instance->pythonModules.push_back(instance->annotations);
@@ -488,7 +533,7 @@ void PyScope::init()
 
     try
     {
-        instance->helper = py::module_::import("lab_helpers");
+        instance->helper = py::module_::import("pearl.lab.helpers");
         instance->isgeneric = instance->helper.attr("is_generic_type");
 
         instance->pythonModules.push_back(instance->helper);
@@ -501,22 +546,22 @@ void PyScope::init()
 
     if (instance->annotations.is_none())
     {
-        Logger::error("  Failed to import 'py/annotations' module.");
+        Logger::error("  Failed to import './pearl/lab/annotations' module.");
     }
 
     if (instance->param_type.is_none())
     {
-        Logger::error("  Failed to import 'annotations' from 'py/annotations' module.");
+        Logger::error("  Failed to import 'annotations' from './pearl/lab/annotations' module.");
     }
 
     if (instance->helper.is_none())
     {
-        Logger::error("  Failed to import 'py/lab_helper' module.");
+        Logger::error("  Failed to import './pearl/lab/helpers' module.");
     }
 
     if (instance->isgeneric.is_none())
     {
-        Logger::error("  Failed to import 'is_generic_type' from 'py/lab_helper' module.");
+        Logger::error("  Failed to import 'is_generic_type' from './pearl/lab/helpers' module.");
     }
 
     try
@@ -535,9 +580,7 @@ void PyScope::init()
         instance->pythonModules.push_back(instance->pearl_env);
         instance->pythonModules.push_back(instance->pearl_method);
         instance->pythonModules.push_back(instance->pearl_mask);
-    }
-    catch (...)
-    {
+    } catch (...) {
         // nothing to do
         Logger::error("[Pearl Library] Failed to initialize Python (see errors)");
     }
@@ -555,6 +598,8 @@ void PyScope::init()
 
 bool PyScope::isSubclassOrInstance(py::handle obj, py::handle base)
 {
+    py::gil_scoped_acquire acquire{};
+
     if (obj.is_none() && base.is_none())
     {
         return true; // both are None, considered as same type
@@ -577,13 +622,15 @@ bool PyScope::isSubclassOrInstance(py::handle obj, py::handle base)
 
 Param PyScope::parseParamFromAnnotation(py::handle value)
 {
+    py::gil_scoped_acquire acquire{};
+
     py::object typ = value.attr("typ");
-    bool editable = py::bool_(value.attr("editable"));
+    bool editable  = py::bool_(value.attr("editable"));
     std::string rangeStart = py::str(value.attr("range_start"));
-    std::string rangeEnd = py::str(value.attr("range_end"));
+    std::string rangeEnd   = py::str(value.attr("range_end"));
     std::string isFilePath = py::str(value.attr("isFilePath"));
     auto choices = value.attr("choices");
-    std::string def = py::str(value.attr("default"));
+    std::string def  = py::str(value.attr("default"));
     std::string disc = py::str(value.attr("disc"));
 
     std::vector<std::string> choice_list;
@@ -609,8 +656,8 @@ Param PyScope::parseParamFromAnnotation(py::handle value)
     result.hasChoices = hasChoices;
     result.editable = editable;
     result.isFilePath = false;
-    result.rangeStart = "None"; // maybe use optional ? idk tbh ...
-    result.rangeEnd = "None";
+    result.rangeStart   = "None"; // maybe use optional ? idk tbh ...
+    result.rangeEnd     = "None";
     result.defaultValue = "None";
     result.disc = disc;
 
